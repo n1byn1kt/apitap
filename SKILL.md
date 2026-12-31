@@ -70,7 +70,7 @@ apitap_read("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
 apitap_read("https://en.wikipedia.org/wiki/Artificial_intelligence")
 
 # Grokipedia — full article with citations, 6M+ articles
-apitap_read("https://grokipedia.com/wiki/SpaceX")
+apitap_read("https://grokipedia.com/page/SpaceX")
 
 # Grokipedia — search across 6M articles
 apitap_read("https://grokipedia.com/search?q=artificial+intelligence")
@@ -228,7 +228,7 @@ apitap_replay("api.robinhood.com", "get-fundamentals", { symbol: "TSLA" })
 apitap_read("https://en.wikipedia.org/wiki/Topic")
 
 # 2. Read Grokipedia article (AI-curated, with citations)
-apitap_read("https://grokipedia.com/wiki/Topic")
+apitap_read("https://grokipedia.com/page/Topic")
 
 # 3. Check Reddit discussion (community sentiment)
 apitap_read("https://www.reddit.com/r/relevant_sub")

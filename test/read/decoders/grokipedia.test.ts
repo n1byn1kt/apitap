@@ -41,6 +41,7 @@ function teardownServer(): Promise<void> {
 // -- Fixtures --
 
 const articleFixture = {
+  found: true,
   page: {
     slug: 'SpaceX',
     title: 'SpaceX',
@@ -73,8 +74,6 @@ const articleFixture = {
       qualityScore: 1,
       lastViewed: 1770873675,
     },
-    linkedPages: null,
-    fixedIssues: [],
   },
 };
 
@@ -135,6 +134,10 @@ describe('grokipediaDecoder', () => {
   });
 
   describe('URL matching', () => {
+    it('matches /page/ URLs', () => {
+      assert.ok(grokipediaDecoder.patterns.some(p => p.test('https://grokipedia.com/page/SpaceX')));
+    });
+
     it('matches /wiki/ URLs', () => {
       assert.ok(grokipediaDecoder.patterns.some(p => p.test('https://grokipedia.com/wiki/SpaceX')));
     });
@@ -160,14 +163,14 @@ describe('grokipediaDecoder', () => {
 
   describe('article decoding', () => {
     it('decodes a full article with citations', async () => {
-      routes['/page?slug=SpaceX&includeContent=true'] = {
+      routes['/page-preview?slug=SpaceX'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(articleFixture),
       };
 
       const result = await grokipediaDecoder.decode(
-        'https://grokipedia.com/wiki/SpaceX',
+        'https://grokipedia.com/page/SpaceX',
         { skipSsrf: true, _apiBaseUrl: baseUrl },
       );
 
@@ -179,12 +182,14 @@ describe('grokipediaDecoder', () => {
       assert.equal(result!.metadata.source, 'grokipedia-api');
       assert.equal(result!.metadata.siteName, 'Grokipedia');
       assert.equal(result!.metadata.type, 'article');
+      assert.equal(result!.metadata.canonical, 'https://grokipedia.com/page/SpaceX');
+      assert.equal(result!.links[0].href, 'https://grokipedia.com/page/SpaceX');
       assert.ok(result!.metadata.publishedAt);
       assert.ok(result!.cost.tokens > 0);
     });
 
     it('includes images from article', async () => {
-      routes['/page?slug=SpaceX&includeContent=true'] = {
+      routes['/page-preview?slug=SpaceX'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(articleFixture),
@@ -202,7 +207,7 @@ describe('grokipediaDecoder', () => {
     });
 
     it('includes citation links', async () => {
-      routes['/page?slug=SpaceX&includeContent=true'] = {
+      routes['/page-preview?slug=SpaceX'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(articleFixture),
@@ -221,7 +226,7 @@ describe('grokipediaDecoder', () => {
     });
 
     it('includes view stats in content', async () => {
-      routes['/page?slug=SpaceX&includeContent=true'] = {
+      routes['/page-preview?slug=SpaceX'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify(articleFixture),
@@ -237,11 +242,48 @@ describe('grokipediaDecoder', () => {
       assert.ok(result!.content.includes('1,630,377'));
     });
 
-    it('handles /article/ URL pattern', async () => {
-      routes['/page?slug=Bitcoin&includeContent=true'] = {
+    it('handles legacy /wiki/ URLs', async () => {
+      routes['/page-preview?slug=SpaceX'] = {
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(articleFixture),
+      };
+
+      const result = await grokipediaDecoder.decode(
+        'https://grokipedia.com/wiki/SpaceX',
+        { skipSsrf: true, _apiBaseUrl: baseUrl },
+      );
+
+      assert.ok(result);
+      assert.equal(result!.metadata.canonical, 'https://grokipedia.com/page/SpaceX');
+    });
+
+    it('does not double-encode URL slugs', async () => {
+      routes['/page-preview?slug=Ptol%C3%A9m%C3%A9e'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          ...articleFixture,
+          page: { ...articleFixture.page, slug: 'Ptolémée', title: 'Ptolémée' },
+        }),
+      };
+
+      const result = await grokipediaDecoder.decode(
+        'https://grokipedia.com/page/Ptol%C3%A9m%C3%A9e',
+        { skipSsrf: true, _apiBaseUrl: baseUrl },
+      );
+
+      assert.ok(result);
+      assert.equal(result!.title, 'Ptolémée');
+      assert.equal(result!.metadata.canonical, 'https://grokipedia.com/page/Ptol%C3%A9m%C3%A9e');
+    });
+
+    it('handles /article/ URL pattern', async () => {
+      routes['/page-preview?slug=Bitcoin'] = {
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          found: true,
           page: {
             slug: 'Bitcoin',
             title: 'Bitcoin',
@@ -251,7 +293,6 @@ describe('grokipediaDecoder', () => {
             images: [],
             metadata: { language: 'en', lastModified: 1770533574 },
             stats: { totalViews: 500000 },
-            fixedIssues: [],
           },
         }),
       };
@@ -267,7 +308,7 @@ describe('grokipediaDecoder', () => {
     });
 
     it('returns null on API error', async () => {
-      routes['/page?slug=Nonexistent&includeContent=true'] = {
+      routes['/page-preview?slug=Nonexistent'] = {
         status: 404,
         contentType: 'application/json',
         body: '{"error": "not found"}',
@@ -281,12 +322,28 @@ describe('grokipediaDecoder', () => {
       assert.equal(result, null);
     });
 
+    it('returns null when the preview reports no page', async () => {
+      routes['/page-preview?slug=Nonexistent'] = {
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ found: false }),
+      };
+
+      const result = await grokipediaDecoder.decode(
+        'https://grokipedia.com/page/Nonexistent',
+        { skipSsrf: true, _apiBaseUrl: baseUrl },
+      );
+
+      assert.equal(result, null);
+    });
+
     it('truncates long content', async () => {
       const longContent = 'A'.repeat(30000);
-      routes['/page?slug=Long_Article&includeContent=true'] = {
+      routes['/page-preview?slug=Long_Article'] = {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
+          found: true,
           page: {
             slug: 'Long_Article',
             title: 'Long Article',
@@ -296,7 +353,6 @@ describe('grokipediaDecoder', () => {
             images: [],
             metadata: { language: 'en' },
             stats: {},
-            fixedIssues: [],
           },
         }),
       };
@@ -331,6 +387,8 @@ describe('grokipediaDecoder', () => {
       assert.ok(result!.content.includes('1,630,377 views'));
       assert.equal(result!.metadata.type, 'search-results');
       assert.equal(result!.links.length, 2);
+      assert.equal(result!.links[0].href, 'https://grokipedia.com/page/SpaceX');
+      assert.ok(result!.content.includes('https://grokipedia.com/page/SpaceX'));
     });
 
     it('returns null for empty search results', async () => {

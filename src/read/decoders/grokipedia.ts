@@ -10,12 +10,11 @@ function estimateTokens(text: string): number {
  * Grokipedia decoder — xAI's open knowledge base (6M+ articles)
  *
  * API endpoints (all public, no auth):
- *   /api/page?slug=X&includeContent=true  — Full article with citations
+ *   /api/page-preview?slug=X               — Article with citations
  *   /api/full-text-search?query=X&limit=N — Search with relevance scoring
  *   /api/stats                            — Site-wide stats
  *   /api/typeahead?query=X                — Autocomplete
  *   /api/list-pages?limit=N               — Browse articles
- *   /api/top-contributors?limit=N         — Top editors
  *   /api/list-edit-requests?limit=N       — Recent edits
  */
 
@@ -24,6 +23,7 @@ const GROKIPEDIA_API = 'https://grokipedia.com/api';
 export const grokipediaDecoder: Decoder = {
   name: 'grokipedia',
   patterns: [
+    /grokipedia\.com\/page\/([^#?]+)/,
     /grokipedia\.com\/wiki\/([^#?]+)/,
     /grokipedia\.com\/article\/([^#?]+)/,
     /grokipedia\.com\/search\?/,
@@ -41,10 +41,10 @@ export const grokipediaDecoder: Decoder = {
         return decodeSearch(apiBase, decodeURIComponent(searchMatch[1]), url, options);
       }
 
-      // Article URL: /wiki/Slug or /article/Slug
-      const articleMatch = url.match(/grokipedia\.com\/(?:wiki|article)\/([^#?]+)/);
+      // Article URL: /page/Slug (also accept legacy /wiki/ and /article/)
+      const articleMatch = url.match(/grokipedia\.com\/(?:page|wiki|article)\/([^#?]+)/);
       if (articleMatch) {
-        return decodeArticle(apiBase, articleMatch[1], url, options);
+        return decodeArticle(apiBase, decodeURIComponent(articleMatch[1]), url, options);
       }
 
       // Homepage: return stats + trending/recent
@@ -65,7 +65,7 @@ async function decodeArticle(
   url: string,
   options: { skipSsrf?: boolean; maxBytes?: number; [key: string]: any },
 ): Promise<ReadResult | null> {
-  const apiUrl = `${apiBase}/page?slug=${encodeURIComponent(slug)}&includeContent=true`;
+  const apiUrl = `${apiBase}/page-preview?slug=${encodeURIComponent(slug)}`;
   // Grokipedia articles can be very large (743KB+ for Elon Musk) — raise body limit to 2MB
   const result = await safeFetch(apiUrl, { skipSsrf: options.skipSsrf, maxBodySize: 2 * 1024 * 1024 });
   if (!result || result.status !== 200) return null;
@@ -78,9 +78,10 @@ async function decodeArticle(
   }
 
   const page = data?.page;
-  if (!page) return null;
+  if (data?.found === false || !page) return null;
 
-  const title = page.title || decodeURIComponent(slug).replace(/_/g, ' ');
+  const title = page.title || slug.replace(/_/g, ' ');
+  const canonical = `https://grokipedia.com/page/${encodeURIComponent(page.slug || slug)}`;
   const content = page.content || page.description || '';
   const citations = page.citations || [];
   const images = page.images || [];
@@ -112,7 +113,7 @@ async function decodeArticle(
   }));
 
   const resultLinks: Array<{ text: string; href: string }> = [
-    { text: 'Full article', href: `https://grokipedia.com/wiki/${slug}` },
+    { text: 'Full article', href: canonical },
   ];
 
   // Add citation links
@@ -134,7 +135,7 @@ async function decodeArticle(
       type: 'article',
       publishedAt: metadata.lastModified ? new Date(metadata.lastModified * 1000).toISOString() : null,
       source: 'grokipedia-api',
-      canonical: `https://grokipedia.com/wiki/${slug}`,
+      canonical,
       siteName: 'Grokipedia',
     },
     cost: { tokens: estimateTokens(truncatedContent + citationBlock + statsLine) },
@@ -164,12 +165,12 @@ async function decodeSearch(
   const content = results.map((r: any, i: number) => {
     const views = r.viewCount ? ` (${Number(r.viewCount).toLocaleString()} views)` : '';
     const snippet = (r.snippet || '').replace(/<\/?em>/g, '**').replace(/\n/g, ' ').trim();
-    return `${i + 1}. **[${r.title}](https://grokipedia.com/wiki/${r.slug})**${views}\n   ${snippet}`;
+    return `${i + 1}. **[${r.title}](https://grokipedia.com/page/${encodeURIComponent(r.slug)})**${views}\n   ${snippet}`;
   }).join('\n\n');
 
   const links = results.map((r: any) => ({
     text: r.title || r.slug,
-    href: `https://grokipedia.com/wiki/${r.slug}`,
+    href: `https://grokipedia.com/page/${encodeURIComponent(r.slug)}`,
   }));
 
   return {
